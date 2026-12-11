@@ -1,0 +1,104 @@
+
+---
+- name: Prepare both Azure VMs
+  hosts: azure
+  become: true
+
+  vars:
+    app_directory: /opt/fullstack-todo-app
+    repository_url: https://github.com/khushim13/to-do-app-aws.git
+
+  tasks:
+    - name: Update package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install Docker, Compose and Git
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - git
+        state: present
+
+    - name: Start and enable Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Clone application repository
+      ansible.builtin.git:
+        repo: "{{ repository_url }}"
+        dest: "{{ app_directory }}"
+        version: main
+        force: true
+
+- name: Deploy backend and MySQL
+  hosts: backend
+  become: true
+
+  vars:
+    app_directory: /opt/fullstack-todo-app
+
+  tasks:
+    - name: Create backend environment file
+      ansible.builtin.copy:
+        dest: "{{ app_directory }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          MYSQL_ROOT_PASSWORD={{ mysql_root_password }}
+      no_log: true
+
+    - name: Build and start backend containers
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.backend.yml up -d --build
+        chdir: "{{ app_directory }}"
+      register: backend_result
+
+    - name: Display backend deployment result
+      ansible.builtin.debug:
+        var: backend_result.stdout_lines
+
+    - name: Check backend containers
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.backend.yml ps
+        chdir: "{{ app_directory }}"
+      register: backend_status
+      changed_when: false
+
+    - name: Display backend container status
+      ansible.builtin.debug:
+        var: backend_status.stdout_lines
+
+- name: Deploy frontend with Nginx
+  hosts: frontend
+  become: true
+
+  vars:
+    app_directory: /opt/fullstack-todo-app
+
+  tasks:
+    - name: Build and start frontend container
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.frontend.yml up -d --build
+        chdir: "{{ app_directory }}"
+      register: frontend_result
+
+    - name: Display frontend deployment result
+      ansible.builtin.debug:
+        var: frontend_result.stdout_lines
+
+    - name: Check frontend container
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.frontend.yml ps
+        chdir: "{{ app_directory }}"
+      register: frontend_status
+      changed_when: false
+
+    - name: Display frontend container status
+      ansible.builtin.debug:
+        var: frontend_status.stdout_lines
